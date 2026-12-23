@@ -317,10 +317,13 @@ ucontext_probe = '''
 # On Windows the only valid backend is the Windows specific one.
 # For POSIX prefer ucontext, but it's not always possible. The fallback
 # is sigcontext.
-supported_backends = ['fiber']
-if targetos == 'windows'
-  supported_backends += ['windows']
+# Emscripten fibers are not a native POSIX/Windows coroutine backend.
+if host_arch == 'wasm32'
+  supported_backends = ['fiber']
+elif targetos == 'windows'
+  supported_backends = ['windows']
 else
+  supported_backends = []
   if targetos != 'darwin' and cc.links(ucontext_probe)
     supported_backends += ['ucontext']
   endif

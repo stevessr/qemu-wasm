@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - 'Dockerfile'
+      - 'meson.build'
+      - 'scripts/build-wasm-target.sh'
       - 'README.md'
       - 'examples/loongarch64/**'
       - 'hw/intc/loongarch*'
@@ -23,6 +25,8 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -46,6 +50,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install LoongArch assembler and linker
         run: |
           sudo apt-get update

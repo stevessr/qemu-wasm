@@ -1,0 +1,134 @@
+name: Build QEMU WASM targets
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: QEMU system target (all builds every target; experimental ISAs may fail)
+        required: true
+        type: choice
+        default: loongarch64
+        options:
+          - all
+          - aarch64
+          - alpha
+          - arm
+          - avr
+          - cris
+          - hppa
+          - i386
+          - loongarch64
+          - m68k
+          - microblaze
+          - microblazeel
+          - mips
+          - mips64
+          - mips64el
+          - mipsel
+          - nios2
+          - or1k
+          - ppc
+          - ppc64
+          - riscv32
+          - riscv64
+          - rx
+          - s390x
+          - sh4
+          - sh4eb
+          - sparc
+          - sparc64
+          - tricore
+          - x86_64
+          - xtensa
+          - xtensaeb
+  push:
+    branches: ['feat/loongarch64-wasm', 'master']
+    paths:
+      - '.github/workflows/build-wasm-targets.yml'
+      - 'scripts/wasm-targets.py'
+      - 'scripts/build-wasm-target.sh'
+      - 'scripts/package-wasm-target.sh'
+      - 'configs/targets/*-softmmu.mak'
+  pull_request:
+    paths:
+      - '.github/workflows/build-wasm-targets.yml'
+      - 'scripts/wasm-targets.py'
+      - 'scripts/build-wasm-target.sh'
+      - 'scripts/package-wasm-target.sh'
+      - 'configs/targets/*-softmmu.mak'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      targets: ${{ steps.select.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate dispatch choices and scripts
+        run: |
+          python3 - <<'PY'
+          import re, runpy
+          from pathlib import Path
+          ns = runpy.run_path('scripts/wasm-targets.py')
+          targets = ns['available_targets']()
+          workflow = Path('.github/workflows/build-wasm-targets.yml').read_text()
+          choices = re.findall(r'^ {10}- ([a-z0-9_]+)$', workflow, flags=re.M)
+          assert choices == ['all', *targets], (choices, targets)
+          assert all(ns['select_targets'](t) == [t] for t in targets)
+          assert ns['select_targets']('all') == targets
+          try:
+              ns['select_targets']('../bad')
+          except ValueError:
+              pass
+          else:
+              raise AssertionError('accepted invalid target')
+          print(f'Validated {len(targets)} system targets')
+          PY
+          sh -n scripts/build-wasm-target.sh
+          sh -n scripts/package-wasm-target.sh
+      - name: Resolve the requested target matrix
+        id: select
+        env:
+          SELECTED: ${{ inputs.target || 'loongarch64' }}
+        run: echo "targets=$(python3 scripts/wasm-targets.py "$SELECTED")" >> "$GITHUB_OUTPUT"
+
+  wasm-target:
+    if: github.event_name == 'workflow_dispatch'
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    name: WASM • ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Emscripten dependency image
+        run: docker build -t qemu-wasm-build .
+      - name: Compile selected QEMU target
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          docker run --rm -d --name qemu-wasm -v "$PWD:/qemu:ro" qemu-wasm-build
+          sh scripts/build-wasm-target.sh "$TARGET" qemu-wasm
+      - name: Package and verify Wasm runtime
+        env:
+          TARGET: ${{ matrix.target }}
+        run: sh scripts/package-wasm-target.sh "$TARGET" qemu-wasm "${RUNNER_TEMP}/wasm" "$GITHUB_SHA"
+      - name: Upload target artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-system-${{ matrix.target }}-wasm
+          path: ${{ runner.temp }}/wasm
+          if-no-files-found: error
+      - name: Stop build container
+        if: always()
+        run: docker rm -f qemu-wasm || true

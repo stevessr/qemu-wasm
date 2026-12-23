@@ -56,6 +56,8 @@ $ sh examples/loongarch64/build-browser.sh build-qemu-wasm
 
 The browser example uses the `virt` machine with a `la464` CPU and 1 GiB of guest RAM (required by this QEMU version). See [LoongArch64 setup and smoke tests](examples/loongarch64/README.md) for packaging a self-contained guest, browser isolation headers, and Linux EFI boot.
 
+For the manual GitHub Actions dispatcher covering every system target declared in this checkout, see [Wasm target build and artifact instructions](examples/wasm-targets.md).
+
 ## Examples
 
 ### Running QEMU on browser (x86_64 guest)
