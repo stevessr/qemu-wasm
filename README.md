@@ -48,6 +48,14 @@ $ EXTRA_CFLAGS="-O3 -g -Wno-error=unused-command-line-argument -matomics -mbulk-
   docker exec -it build-qemu-wasm emmake make -j $(nproc) qemu-system-riscv64
 ```
 
+For building `qemu-system-loongarch64` (LoongArch64 guest), with the build container above running:
+
+```console
+$ sh examples/loongarch64/build-browser.sh build-qemu-wasm
+```
+
+The browser example uses the `virt` machine with a `la464` CPU and 1 GiB of guest RAM (required by this QEMU version). See [LoongArch64 setup and smoke tests](examples/loongarch64/README.md) for packaging a self-contained guest, browser isolation headers, and Linux EFI boot.
+
 ## Examples
 
 ### Running QEMU on browser (x86_64 guest)

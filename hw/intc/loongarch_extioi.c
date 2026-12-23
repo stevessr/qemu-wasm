@@ -20,12 +20,13 @@
 
 static void extioi_update_irq(LoongArchExtIOI *s, int irq, int level)
 {
-    int ipnum, cpu, found, irq_index, irq_mask;
+    int ipnum, cpu, found, irq_index;
+    uint32_t irq_mask;
 
     ipnum = s->sw_ipmap[irq / 32];
     cpu = s->sw_coremap[irq];
     irq_index = irq / 32;
-    irq_mask = 1 << (irq & 0x1f);
+    irq_mask = UINT32_C(1) << (irq & 0x1f);
 
     if (level) {
         /* if not enable return false */
@@ -54,16 +55,18 @@ static void extioi_update_irq(LoongArchExtIOI *s, int irq, int level)
 static void extioi_setirq(void *opaque, int irq, int level)
 {
     LoongArchExtIOI *s = LOONGARCH_EXTIOI(opaque);
+    uint32_t mask = UINT32_C(1) << (irq & 31);
+
     trace_loongarch_extioi_setirq(irq, level);
+    /*
+     * The migrated ISR is an array of 32-bit device registers, not a
+     * host bitmap. Index the registers explicitly on wasm32 and native
+     * hosts without relying on unsigned long width or alignment.
+     */
     if (level) {
-        /*
-         * s->isr should be used in vmstate structure,
-         * but it not support 'unsigned long',
-         * so we have to switch it.
-         */
-        set_bit(irq, (unsigned long *)s->isr);
+        s->isr[irq / 32] |= mask;
     } else {
-        clear_bit(irq, (unsigned long *)s->isr);
+        s->isr[irq / 32] &= ~mask;
     }
     extioi_update_irq(s, irq, level);
 }
@@ -124,7 +127,7 @@ static inline void extioi_enable_irq(LoongArchExtIOI *s, int index,\
          * need to update irq by pending bits
          */
         extioi_update_irq(s, irq + index * 32, level);
-        val &= ~(1 << irq);
+        val &= ~(UINT32_C(1) << irq);
         irq = ctz32(val);
     }
 }
@@ -134,8 +137,8 @@ static MemTxResult extioi_writew(void *opaque, hwaddr addr,
                           MemTxAttrs attrs)
 {
     LoongArchExtIOI *s = LOONGARCH_EXTIOI(opaque);
-    int i, cpu, index, old_data, irq;
-    uint32_t offset;
+    int i, cpu, index, irq;
+    uint32_t offset, old_data;
 
     trace_loongarch_extioi_writew(addr, val);
     offset = addr & 0xffff;
@@ -196,7 +199,7 @@ static MemTxResult extioi_writew(void *opaque, hwaddr addr,
         irq = ctz32(old_data);
         while (irq != 32) {
             extioi_update_irq(s, irq + index * 32, 0);
-            old_data &= ~(1 << irq);
+            old_data &= ~(UINT32_C(1) << irq);
             irq = ctz32(old_data);
         }
         break;
@@ -220,7 +223,8 @@ static MemTxResult extioi_writew(void *opaque, hwaddr addr,
                 continue;
             }
 
-            if (test_bit(irq, (unsigned long *)s->isr)) {
+            if (s->isr[(irq + i) / 32] &
+                (UINT32_C(1) << ((irq + i) & 31))) {
                 /*
                  * lower irq at old cpu and raise irq at new cpu
                  */

@@ -1,0 +1,84 @@
+name: LoongArch64 WASM
+on:
+  push:
+    branches: ['feat/loongarch64-wasm', 'master']
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - 'README.md'
+      - 'examples/loongarch64/**'
+      - 'hw/intc/loongarch*'
+      - 'hw/loongarch/**'
+      - 'target/loongarch/**'
+      - 'tcg/**'
+      - '.github/workflows/loongarch64-wasm.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binutils-loongarch64-linux-gnu \
+            libglib2.0-dev libpixman-1-dev libfdt-dev libffi-dev zlib1g-dev \
+            ninja-build python3-venv python3-setuptools python3-wheel
+      - name: Build freestanding LoongArch64 ELF
+        run: sh examples/loongarch64/smoke/build.sh "${RUNNER_TEMP}/pack/smoke.elf"
+      - name: Build native emulator from this tree
+        run: |
+          mkdir build-native
+          cd build-native
+          ../configure --target-list=loongarch64-softmmu --without-default-features \
+            --enable-system --enable-fdt=system --disable-docs
+          make -j"$(nproc)" qemu-system-loongarch64
+      - name: Verify native UART output
+        run: python3 examples/loongarch64/tests/native-smoke.py build-native/qemu-system-loongarch64 "${RUNNER_TEMP}/pack/smoke.elf"
+
+  wasm-browser-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LoongArch assembler and linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binutils-loongarch64-linux-gnu
+      - name: Validate browser arguments, build test guest
+        run: |
+          node examples/loongarch64/tests/args-test.mjs
+          sh examples/loongarch64/smoke/build.sh "${RUNNER_TEMP}/pack/smoke.elf"
+      - name: Build Emscripten dependency image
+        run: docker build -t loongarch-wasm-build .
+      - name: Configure and compile loongarch64-softmmu
+        run: |
+          docker run --rm -d --name loongarch-wasm -v "$PWD:/qemu:ro" loongarch-wasm-build
+          sh examples/loongarch64/build-browser.sh loongarch-wasm
+      - name: Package browser with self-contained test guest
+        run: sh examples/loongarch64/package-browser.sh loongarch-wasm "${RUNNER_TEMP}/pack" "${RUNNER_TEMP}/browser"
+      - name: Install browser test dependencies
+        working-directory: examples/loongarch64/tests
+        run: |
+          npm install --no-save playwright@1.51.1
+          npx playwright install --with-deps chromium
+      - name: Execute the guest inside headless Chromium
+        run: |
+          python3 examples/loongarch64/serve.py "${RUNNER_TEMP}/browser" > "${RUNNER_TEMP}/serve.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 --fail -sS http://127.0.0.1:8088/ -o /dev/null
+          node examples/loongarch64/tests/browser-smoke.mjs
+      - name: Upload tested browser bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-loongarch64-wasm-smoke
+          path: ${{ runner.temp }}/browser
+      - name: Cleanup container
+        if: always()
+        run: docker rm -f loongarch-wasm || true

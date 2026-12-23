@@ -1,6 +1,7 @@
 # syntax = docker/dockerfile:1.5
 
-ARG EMSDK_VERSION_QEMU=3.1.50 # TODO: support recent version
+# TODO: support recent Emscripten versions.
+ARG EMSDK_VERSION_QEMU=3.1.50
 ARG ZLIB_VERSION=1.3.1
 ARG GLIB_MINOR_VERSION=2.75
 ARG GLIB_VERSION=${GLIB_MINOR_VERSION}.0
@@ -17,7 +18,6 @@ ENV CPATH="$TARGET/include"
 ENV PKG_CONFIG_PATH="$TARGET/lib/pkgconfig"
 ENV EM_PKG_CONFIG_PATH="$PKG_CONFIG_PATH"
 ENV CHOST="wasm32-unknown-linux"
-ENV MAKEFLAGS="-j$(nproc)"
 RUN apt-get update && apt-get install -y \
     autoconf \
     build-essential \
@@ -34,7 +34,8 @@ RUN mkdir -p $TARGET
 FROM build-base AS zlib-emscripten-dev
 ARG ZLIB_VERSION
 RUN mkdir -p /zlib
-RUN curl -Ls https://zlib.net/zlib-$ZLIB_VERSION.tar.xz | tar xJC /zlib --strip-components=1
+RUN curl -fLsS https://zlib.net/fossils/zlib-$ZLIB_VERSION.tar.gz -o /tmp/zlib.tar.gz && \
+    tar xzf /tmp/zlib.tar.gz -C /zlib --strip-components=1 && rm /tmp/zlib.tar.gz
 WORKDIR /zlib
 RUN emconfigure ./configure --prefix=$TARGET --static
 RUN make install
@@ -140,5 +141,5 @@ COPY --link --from=zlib-emscripten-dev /build/ /build/
 COPY --link --from=build-dev /build/ /build/
 COPY --link --from=pixman-emscripten-dev /build/ /build/
 WORKDIR /build/
-RUN npm i xterm-pty@v0.10.1
+RUN npm i xterm-pty@0.10.1 xterm@5.3.0
 CMD sleep infinity
