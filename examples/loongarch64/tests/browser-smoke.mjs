@@ -8,13 +8,25 @@ try {
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
+    let resolveWorkerError;
+    const workerError = new Promise(resolve => { resolveWorkerError = resolve; });
     page.on('console', entry => {
         console.log(`[browser ${entry.type()}] ${entry.text()}`);
+        if (entry.type() === 'error' && entry.text().includes('worker sent an error!')) {
+            resolveWorkerError(entry.text());
+        }
     });
+    const waitForGuest = async (predicate, timeout) => {
+        const result = await Promise.race([
+            page.waitForFunction(predicate, null, { timeout }).then(() => null),
+            workerError,
+        ]);
+        assert.equal(result, null, result || '');
+    };
     const url = process.argv[2] || 'http://127.0.0.1:8088/';
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     assert.equal(await page.evaluate(() => crossOriginIsolated), true);
-    await page.waitForFunction(() => {
+    await waitForGuest(() => {
         const terminal = globalThis.qemuTerminal;
         if (document.querySelector('#status')?.dataset.state === 'error') return true;
         if (!terminal) return false;
@@ -25,9 +37,9 @@ try {
             }
         }
         return false;
-    }, null, { timeout: 180_000 });
+    }, 180_000);
     // wait until the marker is complete; serial writes can be chunked.
-    await page.waitForFunction(() => {
+    await waitForGuest(() => {
         const terminal = globalThis.qemuTerminal;
         if (document.querySelector('#status')?.dataset.state === 'error') return true;
         if (!terminal) return false;
@@ -38,7 +50,7 @@ try {
             }
         }
         return false;
-    }, null, { timeout: 20_000 });
+    }, 20_000);
     const result = await page.evaluate(() => {
         const status = document.querySelector('#status');
         const buffer = globalThis.qemuTerminal?.buffer.active;

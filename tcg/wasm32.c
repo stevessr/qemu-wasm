@@ -1320,6 +1320,11 @@ static inline uintptr_t tcg_qemu_tb_exec_tci(CPUArchState *env)
 uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
                                             const void *v_tb_ptr)
 {
+    /* RR/single-thread TCG does not go through mttcg_cpu_thread_fn().
+     * Initialize the TLS context before accessing any translation block. */
+    if (unlikely(!initdone)) {
+        init_wasm32();
+    }
     ctx.env = env;
     ctx.tb_ptr = (uint32_t*)v_tb_ptr;
     ctx.do_init = 1;
